@@ -56,12 +56,7 @@ export function registerSemanticColoringPrompt() {
         const reader = Zotero.Reader.getReader();
         if (!reader) return false;
 
-        // Check if there's selected text in the PDF viewer
-        const selectedText =
-          addon.data.semanticColors.selectedText ||
-          (reader._internalReader as any)?.selectedText ||
-          "";
-        return selectedText && selectedText.length > 0;
+        return addon.data.semanticColors.selectedText.length > 0;
       },
       callback: async (prompt: any) => {
         const container = prompt.createCommandsContainer() as HTMLDivElement;
@@ -73,10 +68,7 @@ export function registerSemanticColoringPrompt() {
 
         // Get the selected text from the PDF
         const reader = Zotero.Reader.getReader();
-        const selectedText =
-          addon.data.semanticColors.selectedText ||
-          (reader?._internalReader as any)?.selectedText ||
-          "";
+        const selectedText = addon.data.semanticColors.selectedText;
 
         prompt.inputNode.placeholder =
           "Select a semantic category for the highlighted text...";
@@ -171,102 +163,25 @@ export async function applySemanticColor(
       return;
     }
 
-    // Get the current selection from the PDF viewer
-    const internalReader = reader._internalReader;
-    let position = null;
-    let pageLabel = null;
+    const pendingAnnotation = addon.data.semanticColors.pendingAnnotation;
+    const position = pendingAnnotation?.position;
+    const pageLabel =
+      pendingAnnotation?.pageLabel ||
+      (position?.pageIndex !== undefined
+        ? String(position.pageIndex + 1)
+        : "1");
 
-    // Try to get position from internal reader - we need the position with rects
-    if (
-      internalReader &&
-      (internalReader as any)._state?.selectedAnnotationIDs?.length === 0
-    ) {
-      // Try to get from primary view's selection
-      const primaryView = (internalReader as any)._primaryView;
-      if (primaryView && primaryView._selectionRanges?.length > 0) {
-        const selectionRanges = primaryView._selectionRanges;
-        // Build position from selection ranges
-        const rects: number[][] = [];
-        let pageIndex = 0;
-
-        for (const range of selectionRanges) {
-          if (range.position) {
-            pageIndex = range.position.pageIndex;
-            if (range.position.rects) {
-              rects.push(...range.position.rects);
-            }
-          }
-        }
-
-        if (rects.length > 0) {
-          position = {
-            pageIndex: pageIndex,
-            rects: rects,
-          };
-          pageLabel = String(pageIndex + 1);
-        }
-      }
-    }
-
-    // Fallback: Try to get position from _currentSelection
-    if (
-      !position &&
-      internalReader &&
-      (internalReader as any)._currentSelection
-    ) {
-      const selection = (internalReader as any)._currentSelection;
-      if (selection && selection.position) {
-        position = selection.position;
-        // Ensure position has rects for highlight annotations
-        if (!position.rects || position.rects.length === 0) {
-          ztoolkit.log(
-            "Selection position missing rects, cannot create highlight annotation",
-          );
-          position = null;
-        }
-      }
-      if (selection && selection.pageIndex !== undefined) {
-        pageLabel = String(selection.pageIndex + 1);
-      }
-    }
-
-    // If we still don't have valid position data, try using reader's createAnnotation method
-    if (!position || !position.rects || position.rects.length === 0) {
+    if (!position?.rects?.length) {
       ztoolkit.log(
-        "No valid position with rects found, trying native annotation creation...",
+        "No valid selection position found in the reader event annotation",
       );
-
-      // Try to use the reader's built-in annotation creation
-      try {
-        // Check if there's a pending annotation we can modify
-        const pendingAnnotation = addon.data.semanticColors.pendingAnnotation;
-        if (
-          pendingAnnotation &&
-          pendingAnnotation.position &&
-          pendingAnnotation.position.rects
-        ) {
-          position = pendingAnnotation.position;
-          pageLabel = String((pendingAnnotation.position.pageIndex || 0) + 1);
-        } else {
-          // As a last resort, show error to user
-          new ztoolkit.ProgressWindow(config.addonName)
-            .createLine({
-              text: "Please select text in the PDF first",
-              type: "error",
-            })
-            .show();
-          return;
-        }
-      } catch (e) {
-        ztoolkit.log("Native annotation creation failed:", e);
-        new ztoolkit.ProgressWindow(config.addonName)
-          .createLine({
-            text: "Could not get selection position. Please try selecting text again.",
-            type: "error",
-          })
-          .show();
-        return;
-      }
+      new ztoolkit.ProgressWindow(config.addonName)
+        .createLine({
+          text: "Could not get selection position. Please try selecting text again.",
+          type: "error",
+        })
+        .show();
+      return;
     }
 
     // Calculate proper sortIndex from position
@@ -286,7 +201,7 @@ export async function applySemanticColor(
     annotationItem.annotationComment = `[${semanticColor.name}]`; // Add semantic tag as comment
     annotationItem.annotationColor = semanticColor.color;
     annotationItem.annotationPosition = JSON.stringify(position);
-    annotationItem.annotationPageLabel = pageLabel || "1";
+    annotationItem.annotationPageLabel = pageLabel;
     // Cast to any to work around type definition issue - sortIndex is actually a string
     (annotationItem as any).annotationSortIndex = sortIndex;
 
@@ -336,25 +251,8 @@ export function buildSemanticColoringPopup(
       );
     }
   } else {
-    // Fallback: try to get selected text from the reader
-    const internalReader = reader._internalReader;
-    if (internalReader && (internalReader as any)._currentSelection) {
-      const currentSelection = (internalReader as any)._currentSelection;
-      if (currentSelection.text) {
-        addon.data.semanticColors.selectedText = currentSelection.text;
-        ztoolkit.log(
-          "Captured selected text from internal reader:",
-          currentSelection.text.substring(0, 50),
-        );
-      }
-      if (currentSelection.position) {
-        addon.data.semanticColors.pendingAnnotation = currentSelection;
-        ztoolkit.log(
-          "Captured position from internal reader:",
-          JSON.stringify(currentSelection.position),
-        );
-      }
-    }
+    addon.data.semanticColors.selectedText = "";
+    addon.data.semanticColors.pendingAnnotation = null;
   }
 
   // Create a container for semantic color buttons
