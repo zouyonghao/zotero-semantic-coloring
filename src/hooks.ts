@@ -1,6 +1,7 @@
 import { initLocale } from "./utils/locale";
 import { createZToolkit } from "./utils/ztoolkit";
 import { buildSemanticColoringPopup } from "./modules/semanticColoring";
+import { registerPrefsScripts } from "./modules/preferenceScript";
 
 declare const ztoolkit: ZToolkit;
 
@@ -12,6 +13,13 @@ async function onStartup() {
   ]);
 
   initLocale();
+
+  await Zotero.PreferencePanes.register({
+    pluginID: addon.data.config.addonID,
+    src: `${rootURI}content/preferences.xhtml`,
+    scripts: [`${rootURI}content/preferences.js`],
+    label: addon.data.config.addonName,
+  });
 
   await Promise.all(
     Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),
@@ -80,6 +88,12 @@ async function onNotify(
   ztoolkit.log("notify", event, type, ids, extraData);
 }
 
+async function onPrefsEvent(event: "load", data: { window: Window }) {
+  if (event === "load") {
+    await registerPrefsScripts(data.window);
+  }
+}
+
 // Add your hooks here. For element click, etc.
 // Keep in mind hooks only do dispatch. Don't add code that does real jobs in hooks.
 // Otherwise the code would be hard to read and maintain.
@@ -90,5 +104,6 @@ export default {
   onMainWindowLoad,
   onMainWindowUnload,
   onNotify,
+  onPrefsEvent,
   onReaderPopupShow,
 };
